@@ -21,6 +21,7 @@ abc (cam trái) ─┐ /left/persons
 cam1 (cam phải) ┘ /right/persons                                        │
                                                                          ├─ đường thẳng trống: FollowPath (đi thẳng)
                                                                          ├─ bị chặn: NavigateToPose (đi vòng)
+                                                                         ├─ va chạm (encoder/IMU): đánh dấu, lùi, lập lại
                                                                          └─ dừng 0.3 m → LiDAR tìm người trên tia camera
                                                                             → xoay vào người → tiến/lùi tới đúng 0.3 m
 ```
@@ -34,12 +35,18 @@ cam1 (cam phải) ┘ /right/persons                                        │
    - Lúc bật SLAM, đuôi xe đặt ở giữa baseline camera, nên `map` = `stereo_mid` dịch về trước 0.25 m.
    - Goal nằm trên đường thẳng từ base_link tới người, cách người 0.25 m.
    - Nếu đường thẳng trống trên global costmap thì xe đi thẳng; nếu bị chặn thì Nav2 lập đường vòng và vẫn giữ goal.
-4. **Sau khi dừng** (mũi xe cách người 0.3 m):
-   - LiDAR tìm người dọc theo tia camera (từ giữa baseline tới người), rồi xe xoay vào người.
-   - Xe tiến hoặc lùi tới khi cách đúng 0.3 m.
-   - Kết quả được ghi thành mẫu để tự bù sai số khoảng cách của camera. Chỉ ghi khi xe tới từ phía camera.
+   - Nếu chỗ đứng ở goal bị vật cản chặn, hoặc Nav2 hủy goal, hệ thống chọn vị trí khác quanh người: vẫn cách người 0.25 m, xoay mỗi 30°, chọn chỗ trống gần xe nhất.
+4. **Phát hiện va chạm** khi đang chạy. LiDAR đặt cao khoảng 10 cm nên không thấy vật thấp hơn, vì vậy có hai cách bổ sung:
+   - **Encoder:** tốc độ bánh đo được < 50% tốc độ lệnh trong 0.3 s, dữ liệu từ `/wheel_rpm`.
+   - **IMU:** cú giật gia tốc (trục x và z, so với mức nền) > 4.5 m/s², dữ liệu từ `/imu/data_raw`. Cách này bắt được cả khi bánh trượt trên vật trơn.
+   - Khi phát hiện va chạm: dừng xe, đánh dấu vật cản trên topic `/bump_obstacles`, lùi 0.25 m, rồi lập đường mới tới cùng goal. Mỗi goal tối đa 3 lần.
+   - Lớp `bump_layer` (ObstacleLayer) trong cả hai costmap đọc vật cản này. LiDAR không xóa được lớp này.
+5. **Sau khi dừng** (mũi xe cách người 0.3 m):
+   - LiDAR tìm người dọc theo tia camera (từ giữa baseline tới người): lệch ngang tối đa 0.2 m, lệch khoảng cách tối đa 0.3 m, và phải nằm phía trước mũi xe.
+   - Xe xoay vào người, rồi tiến hoặc lùi tới khi cách đúng 0.3 m.
+   - Kết quả được ghi thành mẫu để tự bù sai số khoảng cách của camera. Mẫu chỉ được ghi khi xe tới từ phía camera (lệch ≤ 45°) **và** điểm LiDAR trước mũi xe thuộc cụm người (lệch ≤ 10 cm).
 
-Các đường trên được vẽ trong RViz, topic `/hand_goal/markers`.
+Các đường trên được vẽ trong RViz, topic `/hand_goal/markers`; vật cản phát hiện qua va chạm hiện màu đỏ. Script `laptop/tools/record_motion.py` ghi `/wheel_rpm`, IMU và odometry ra CSV để phân tích va chạm.
 
 ## Cấu trúc repo
 
