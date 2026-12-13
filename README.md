@@ -137,3 +137,7 @@ Dùng bảng caro ô 4.2 cm, 8×5 góc trong, và chụp 20 cặp ảnh. Bảng 
 | Bộ điều khiển Nav2 | NavFn + Regulated Pure Pursuit, 0.15 m/s |
 | Camera | IMX219 640×640, FOV khoảng 45°, baseline khoảng 0.51 m |
 | Vùng nhận người | 2–5 m |
+
+## Báo cáo thử nghiệm
+
+Kết quả các lần thử (11–13/12/2026), các vấn đề gặp phải và cách giải quyết: [`docs/test_report.html`](docs/test_report.html). Tải file về rồi mở bằng trình duyệt.

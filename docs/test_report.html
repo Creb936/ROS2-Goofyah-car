@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nhật ký thử nghiệm xe</title>
+<meta name="claude:search" content="Báo cáo kỹ thuật về các lần thử xe tự hành ROS 2 chạy tới người giơ tay, phát hiện bằng hai camera stereo. Gồm biểu đồ sai số đo khoảng cách, biểu đồ cú giật IMU khi va chạm, bảng kết quả từng phiên và bảng vấn đề kèm cách giải quyết. Dạng báo cáo thử nghiệm, test log, postmortem.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=Inter:wght@400;500;600&display=swap&subset=vietnamese" rel="stylesheet">
+<style>
+/* VOICE work: a technical test report for the robot team
+   IDEA the report page of a weekly paper: finding as headline, one data graphic, ruled tables
+   PICTURE scatter of stereo range error vs distance, front-side samples vs biased ones, ±10 cm band
+   COLOUR white / ink #121212, slate blue #2e6f8e leading, red #e3120b for problems, green for fixed
+   TYPE Source Serif 4 display + Inter text
+   LAYOUT laptop: title+summary left, key figures right, chart full width below; phone: stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e9eef1);--mut:light-dark(#5b6670,#9fb0ba);--rule:light-dark(#d9dee2,#2a3a44);--pan:light-dark(#e3ecf0,#17252d);--blue:light-dark(#2e6f8e,#6fb3d4);--red:light-dark(#c8102e,#ff6b6b);--grn:light-dark(#1f7a4d,#5fd39a);--amb:light-dark(#a86400,#f0b257)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.tab{display:inline-block;background:var(--red);color:#fff;font:600 13px Inter,sans-serif;padding:3px 10px;margin-bottom:14px}
+h1{font:700 clamp(32px,4.4vw,50px)/1.06 "Source Serif 4",Georgia,serif;letter-spacing:-.02em;margin:0 0 14px;max-width:20ch}
+h2{font:600 clamp(24px,2.6vw,30px)/1.15 "Source Serif 4",Georgia,serif;letter-spacing:-.01em;margin:0 0 8px}
+h3{font:600 17px/1.3 Inter,sans-serif;margin:18px 0 6px}
+p{margin:0 0 12px;max-width:72ch}
+.lead{font-size:17px}
+.top{display:grid;gap:28px;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:end;border-bottom:1px solid var(--rule);padding-bottom:22px}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;border-top:2px solid var(--ink)}
+.kpi{padding:12px 14px 12px 0;border-bottom:1px solid var(--rule)}
+.kpi b{display:block;font:600 30px/1.1 "Source Serif 4",serif;white-space:nowrap}
+.kpi span{font-size:13px;color:var(--mut)}
+.figwrap{margin-top:24px}
+.figtitle{font:600 18px/1.3 Inter,sans-serif;margin:0 0 4px}
+.note{font-size:13px;color:var(--mut)}
+.fig{position:relative;min-height:340px;margin-top:8px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig2{min-height:210px}
+svg text{font:13px Inter,sans-serif;fill:var(--mut);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mut);margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:36px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;font-weight:600;font-size:13px;color:var(--mut);border-bottom:2px solid var(--ink);padding:8px 10px 8px 0;vertical-align:bottom}
+td{border-bottom:1px solid var(--rule);padding:9px 10px 9px 0;vertical-align:top}
+td.n{white-space:nowrap;font-variant-numeric:tabular-nums}
+.st{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:10px;white-space:nowrap}
+.ok{background:color-mix(in srgb,var(--grn) 16%,transparent);color:var(--grn)}
+.part{background:color-mix(in srgb,var(--amb) 18%,transparent);color:var(--amb)}
+.open{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red)}
+.alt{background:var(--pan)}
+ul{margin:0 0 12px;padding-left:20px}li{margin-bottom:6px}
+code{font:13px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+footer{font-size:13px;color:var(--mut)}
+@media(max-width:900px){.top,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 6px 6px 0}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mut);font-size:12px;flex:none}.kpi b{font-size:26px}}
+</style>
+</head>
+<body>
+<section class="band"><div class="wrap">
+<div class="top">
+<div>
+<span class="tab">Báo cáo thử nghiệm · 11–13/12/2026</span>
+<h1>Xe đã tự tới đúng người giơ tay và tự xử lý va chạm với vật thấp</h1>
+<p class="lead">Ở các phiên cuối, xe tới đúng người ở mọi lần chạy và dừng cách người 0.29–0.31 m. IMU phát hiện được mọi lần va chạm thật với chân bàn mà LiDAR không thấy. Camera đo khoảng cách trong khoảng ±13 cm ở 3.5–5 m, không lệch có hệ thống. Lần vị trí người lệch khoảng 1.4 m là do vị trí của xe bị trôi sau khi đâm vào vật cản, không phải do camera.</p>
+</div>
+<div class="kpis">
+<div class="kpi"><b>0.29–0.31 m</b><span>Khoảng cách mũi xe – người khi dừng</span></div>
+<div class="kpi"><b>8 / 8</b><span>Va chạm thật mà IMU bắt được (từ khi bật IMU)</span></div>
+<div class="kpi"><b>±13 cm</b><span>Sai số camera ở 3.5–5 m (mẫu hợp lệ)</span></div>
+<div class="kpi"><b>4.5 m/s²</b><span>Ngưỡng va chạm IMU; chạy bình thường tối đa 3.3</span></div>
+</div>
+</div>
+
+<div class="figwrap">
+<p class="figtitle">Sai số camera nằm trong ±13 cm khi xe tới từ phía camera; tới từ phía sau làm mẫu lệch 15–29 cm</p>
+<p class="note">Sai số = camera đo − thực tế (vị trí SLAM + khoảng cách LiDAR), tính từ giữa baseline. Dữ liệu sau lần calibration ngày 13/12 (fx 781 px, baseline 51.3 cm).</p>
+<div class="fig" id="f1"></div>
+<div class="legend"><span><i style="background:var(--blue)"></i>Tới từ phía camera (mẫu hợp lệ)</span><span><i style="background:var(--red)"></i>Tới từ phía sau người (LiDAR đo vào lưng)</span><span><i style="background:var(--amb)"></i>LiDAR đo vào bàn, không phải người</span></div>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>Hệ thống được thử</h2>
+<p>Hai Pi camera (abc trái, cam1 phải, IMX219 640×640, khoảng 45°) chạy YOLO pose, tìm người giơ tay và đo khoảng cách stereo. Laptop chạy <code>hand_goal.py</code>: biến vị trí người thành goal cho Nav2 trên xe (pix: RPLIDAR, ESP32, MPU9250, SLAM Toolbox, Nav2). Xe xuất phát với đuôi xe ở giữa baseline camera, và dừng khi mũi xe cách người 0.3 m.</p>
+<div class="two">
+<div>
+<h3>Luồng hiện tại</h3>
+<ul>
+<li>Giữ tay 1 s thì người đó được khóa; vị trí gửi đi trong 1.5 s; xe không bám theo người.</li>
+<li>Đường thẳng tới người trống thì xe đi thẳng, bị chặn thì Nav2 đi vòng, vẫn giữ goal.</li>
+<li>Va chạm (encoder hoặc IMU): đánh dấu vật cản, lùi 0.25 m, lập đường lại, chọn phía khác quanh người nếu cần.</li>
+<li>Dừng → LiDAR tìm người trên tia camera → xoay vào người → tiến/lùi tới đúng 0.3 m → ghi mẫu sai số.</li>
+</ul>
+</div>
+<div>
+<h3>Cấu hình chính</h3>
+<ul>
+<li>Vùng nhận người 2–5 m; RPP 0.15 m/s; footprint x −0.25…0.045 m, y ±0.13 m.</li>
+<li>Global costmap: <code>lidar_layer</code> (có xóa), <code>bump_layer</code> (không xóa), vùng đệm 0.3 m.</li>
+<li>Va chạm: tốc độ đo &lt; 50% lệnh trong 0.3 s, hoặc cú giật IMU &gt; 4.5 m/s².</li>
+<li>Mẫu sai số chỉ ghi khi tới từ phía camera (≤ 45°) và điểm LiDAR nằm trên người (≤ 10 cm).</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Kết quả các phiên chạy</h2>
+<p>Mỗi phiên bắt đầu từ baseline, mẫu bù sai số được xóa khi kết thúc phiên.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Phiên</th><th>Phiên bản thử</th><th>Lần chạy</th><th>Kết quả</th></tr></thead>
+<tbody id="sessions"></tbody>
+</table></div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>Vấn đề gặp phải và cách giải quyết</h2>
+<p>Theo thứ tự xuất hiện. "Đã kiểm chứng" là đã chạy đúng trên xe thật; "Chưa thử thật" là mới kiểm tra bằng dữ liệu giả hoặc chỉ kiểm tra lúc khởi động.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>#</th><th>Vấn đề</th><th>Nguyên nhân</th><th>Cách giải quyết</th><th>Trạng thái</th></tr></thead>
+<tbody id="issues"></tbody>
+</table></div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>Va chạm với vật thấp hơn LiDAR</h2>
+<p>LiDAR quét ở độ cao khoảng 10 cm và quét đủ 360° (đã đo: thân xe không che tia nào). Vật thấp hơn, như chân bàn, không có trong costmap. Encoder không phát hiện được vì <b>bánh trước trượt</b> trên chân bàn trơn và vẫn quay đủ tốc độ. IMU thì thấy rõ cú va.</p>
+<p class="note">Log ghi giá trị mẫu đầu tiên vượt ngưỡng, nên lần báo "5.0" thật ra có đỉnh 10.4. Cú giật 4.5 ở phiên 13/12 (giây 187.7) là do xe cán qua một mảnh nhựa trên sàn. Với ngưỡng 4.5, những vật nhỏ như vậy cũng sẽ làm xe dừng, lùi và đánh dấu vật cản.</p>
+</div>
+<div>
+<p class="figtitle">Mọi cú va chạm chân bàn đều vượt xa mức giật khi chạy bình thường</p>
+<p class="note">Đỉnh độ lệch gia tốc (x, z so với mức nền), m/s².</p>
+<div class="fig fig2" id="f2"></div>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap two">
+<div>
+<h2>Việc còn mở</h2>
+<ul>
+<li><b>Vị trí xe trôi sau va chạm.</b> Khi đâm vào chân bàn, bánh trượt nhưng encoder vẫn đếm, nên odometry tưởng xe đã đi tiếp. SLAM chỉ sửa dần, nên vị trí xe trên map bị lệch, và người có vẻ lệch khoảng 1.4 m so với xe. Hiện IMU dừng xe ngay khi va chạm nên quãng trượt ngắn hơn, nhưng chưa có bước sửa lại vị trí xe sau va chạm.</li>
+<li><b>Nav2 hay hủy goal do pix quá tải</b> (vòng điều khiển có lúc chỉ 2–3 Hz); hiện hand_goal gửi lại goal.</li>
+<li><b>Ngưỡng IMU 4.5</b> bắt cả vật nhỏ như mảnh nhựa trên sàn (4.5 m/s²). Cần quyết định xe có nên dừng vì những vật như vậy không.</li>
+<li><b>Cách kiểm tra đường thẳng mới</b> (cung quay + đường mũi xe) và <b>global costmap không dùng map SLAM</b> chưa chạy thử với goal thật.</li>
+<li>Vật cản phát hiện qua va chạm mất khi tắt hand_goal hoặc Nav2; collision_monitor có thể không đọc LiDAR (<code>min_height</code> 0.15 &gt; độ cao LiDAR 0.104).</li>
+</ul>
+</div>
+<div>
+<h2>Bài học khi chạy thử</h2>
+<ul>
+<li>Đặt xe đúng baseline và thẳng hướng: lệch 3° đã làm vị trí người lệch ngang khoảng 0.3 m ở 4.5 m.</li>
+<li>Calibration cần bảng nghiêng mạnh và ra 4 góc ảnh; kiểm tra fx 750–790 px và hệ số méo nhỏ trước khi dùng.</li>
+<li>Mất điện hoặc va chạm có thể làm camera xê dịch: số đo nhảy thì calibration lại.</li>
+<li>Nếu cả 3 Pi cùng không ping được, kiểm tra trước xem cáp Ethernet của laptop còn cắm không.</li>
+</ul>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap"><footer>Mã nguồn: github.com/Creb936/ROS2-Goofyah-car (nhánh <code>main</code>). Dữ liệu chuyển động thô (encoder, IMU, odometry) của các phiên 13/12 được ghi bằng <code>laptop/tools/record_motion.py</code>.</footer></div></section>
+
+<script>{
+const S=[
+['11/12','FOV 28°, calibration cũ','—','Đo 4.81 m cho người ở 4.07 m sau mất điện; calibration lại → 4.00 m. Khóa người ở 2.70 m, xe dừng cách khoảng 0.28 m.'],
+['11/12','FOV 45°, khóa 1 s, dừng ở 0.3 m','nhiều','Khóa ở 2.01–2.22 m; xe dừng cách 0.30 m. Lần dừng trong lúc RPP đang xoay: xe lệch khoảng 70°.'],
+['11/12 tối','Xoay vào người, bù sai số','4 + 5','3/4 lần không lấy được mẫu (camera lệch ngang khoảng 0.35 m). Mẫu: −8, −36, −30 cm (calibration cũ).'],
+['13/12','Calibration mới (fx 781), tìm cụm LiDAR','13','Mẫu từ phía sau kéo hệ số bù lên 0.0151 → bù thừa khoảng 20 cm; xe bắt đầu bám vào vật cản.'],
+['13/12','Tia camera, đi thẳng/đi vòng, lọc hướng mẫu','8','8/8 tới đúng người; 4 đi thẳng, 4 đi vòng; mẫu −2, +7, +2, −18 cm.'],
+['13/12','Va chạm bằng encoder (so tốc độ ổn định)','1','Chạm chân bàn không phát hiện; Nav2 báo "Failed to make progress".'],
+['13/12','So với lệnh + ghi dữ liệu, rồi IMU','4 + 3','Bánh trượt nên encoder không thấy; IMU 8.8. Sau khi bật IMU: bắt 5.1, 8.0, 5.7; goal sau chân bàn → Nav2 hủy → chọn phía khác.'],
+['13/12','Chọn phía khác quanh người','3','IMU bắt 6.3 và 9.8; tự chọn phía khác; tới được người. 1 mẫu đo vào bàn (+13 cm).'],
+['13/12','Mẫu phải trùng cụm người','5','5/5 tới đúng người; IMU bắt 6.4 và 5.0 (đỉnh 10.4); mẫu +13 cm ở 4.87 m, −5 cm ở 3.56 m.']];
+const I=[
+['Đo khoảng cách sai 18% sau khi mất điện','Góc giữa hai camera bị xê dịch','Calibration chessboard lại (4.81 → 4.00 m cho 4.07 m)','ok'],
+['RViz mất ảnh camera khi thu nhỏ cửa sổ (Windows)','Lỗi hiển thị ảnh của RViz','Cửa sổ OpenCV riêng: <code>stereo_view.py</code>','ok'],
+['Góc nhìn hẹp, YOLO mất giơ tay 0.3–0.4 s','FOV 28°; YOLO bỏ sót khung hình','FOV 45° (sensor 1640×1232 + ScalerCrop); bỏ qua mất nhận diện ≤ 0.2 s','ok'],
+['Xe dừng lệch hướng khoảng 70°','Điều kiện 0.3 m kích hoạt khi RPP đang xoay','Sau khi dừng, xoay tại chỗ vào người (≤ 5°)','ok'],
+['LiDAR không thấy người phía trước','Camera lệch ngang khoảng 0.35 m (xe xuất phát lệch 3°)','Tìm cụm LiDAR gần vị trí camera rồi xoay vào đó','ok'],
+['Xe bám vào vật cản thay vì người','Cụm gần nhất có thể là vật khác; hệ số bù bị đẩy quá cao','Chỉ tìm trên tia camera (±0.2 m ngang, ±0.3 m dọc), phía trước mũi xe','ok'],
+['Hệ số bù kéo lên 0.0151, goal có thể chạm người','Mẫu tới từ phía sau: LiDAR thấy lưng, camera thấy mặt trước (15–29 cm)','Chỉ ghi mẫu khi xe tới từ phía camera (≤ 45°)','ok'],
+['Mẫu đo vào bàn thay vì người','Vật gần nhất trước mũi xe là chân bàn','Điểm LiDAR phải thuộc cụm người (≤ 10 cm)','ok'],
+['Calibration hỏng (fx 1895 px, k2 −17.6)','Bảng caro ít nghiêng, ít ở góc ảnh','Calibration lại với bảng nghiêng mạnh, ra 4 góc → fx 781, RMS 0.103 px','ok'],
+['Không nối được các Pi; pix tắt giữa chừng','Cáp Ethernet laptop bị rút; pix hết pin','Cắm lại cáp, sạc pin; kiểm tra mạng laptop trước','ok'],
+['Nav2 tự hủy goal','pix quá tải, vòng điều khiển 2–3 Hz','hand_goal tự gửi lại goal; chưa giảm tải','open'],
+['Xe chạm vật thấp mà không dừng','LiDAR ở 10 cm; bánh trượt nên encoder vẫn đủ tốc độ','IMU: cú giật &gt; 4.5 m/s²; encoder: &lt; 50% lệnh trong 0.3 s','ok'],
+['Vật cản đánh dấu bị LiDAR xóa','Cùng lớp với LiDAR, tia quét qua phía trên vật thấp','Lớp riêng <code>bump_layer</code>, không bao giờ xóa','ok'],
+['Lập đường lại vẫn chạm đúng chỗ cũ','Goal nằm sau chân bàn 15 cm','Chọn vị trí khác quanh người (mỗi 30°), trống, gần xe nhất','ok'],
+['Báo chặn đường thẳng sai ngay sau đuôi xe','Kiểm tra thân xe theo hướng mới tại chỗ đứng','Kiểm tra cung quay của đuôi + đường mũi xe (chi phí ≥ 58)','part'],
+['Vết người cũ chặn đường đi','SLAM ghi người đứng yên thành tường','Global costmap dùng <code>lidar_layer</code> có xóa thay map SLAM','part'],
+['Người có vẻ lệch khoảng 1.4 m so với xe','Va chạm làm bánh trượt, vị trí xe trên map bị trôi (camera đo đúng)','IMU dừng xe ngay khi va chạm nên giảm trượt; chưa có bước sửa lại vị trí xe sau va chạm','part'],
+['Không push được lên GitHub từ WSL','WSL chưa đăng nhập GitHub','Push từ terminal VS Code','ok']];
+const lab={ok:'Đã kiểm chứng',part:'Chưa thử thật',open:'Còn mở'};
+document.getElementById('sessions').innerHTML=S.map(r=>`<tr><td class="n" data-l="Phiên">${r[0]}</td><td data-l="Phiên bản">${r[1]}</td><td class="n" data-l="Lần chạy">${r[2]}</td><td data-l="Kết quả">${r[3]}</td></tr>`).join('');
+document.getElementById('issues').innerHTML=I.map((r,i)=>`<tr><td class="n" data-l="#">${i+1}</td><td data-l="Vấn đề"><b>${r[0]}</b></td><td data-l="Nguyên nhân">${r[1]}</td><td data-l="Giải quyết">${r[2]}</td><td data-l="Trạng thái"><span class="st ${r[3]}">${lab[r[3]]}</span></td></tr>`).join('');
+
+const F=[[2.50,2.50],[4.52,4.61],[4.80,4.92],[4.71,4.77],[4.87,5.07],[4.88,5.26],[4.76,5.13],[4.58,4.64],[2.67,2.69],[4.77,4.70],[4.73,4.71],[4.68,4.86],[4.82,4.74],[2.34,2.32],[4.87,4.73],[3.56,3.60]].map(p=>({d:p[0],e:p[0]-p[1],k:'blue'}));
+const B=[[2.30,2.45],[2.58,2.77],[2.68,2.89],[2.43,2.72]].map(p=>({d:p[0],e:p[0]-p[1],k:'red'}));
+const T=[[3.84,3.71]].map(p=>({d:p[0],e:p[0]-p[1],k:'amb'}));
+const P=[...F,...B,...T];
+const css=getComputedStyle(document.documentElement);
+const f1=document.getElementById('f1');
+const draw1=()=>{const W=f1.clientWidth,H=f1.clientHeight,m={l:46,r:16,t:14,b:36};
+const x=d=>m.l+(d-2)/(5.2-2)*(W-m.l-m.r),y=e=>m.t+(0.2-e)/(0.2+0.42)*(H-m.t-m.b);
+let s=`<rect x="${x(2)}" y="${y(0.1)}" width="${x(5.2)-x(2)}" height="${y(-0.1)-y(0.1)}" fill="var(--pan)"/>`;
+[-0.4,-0.3,-0.2,-0.1,0,0.1,0.2].forEach(t=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--rule)" ${t===0?'stroke-width="1.5" style="stroke:var(--mut)"':''}/><text x="${m.l-8}" y="${y(t)+4}" text-anchor="end">${t>0?'+':''}${Math.round(t*100)}</text>`});
+const xt=W<520?[2,3,4,5]:[2,2.5,3,3.5,4,4.5,5];
+xt.forEach(t=>{s+=`<text x="${x(t)}" y="${H-m.b+20}" text-anchor="middle">${t} m</text>`});
+s+=`<text x="${m.l}" y="${m.t+2}" dy="-2" style="font-weight:600;fill:var(--ink)">cm</text>`;
+s+=`<text x="${x(2.05)}" y="${y(0.1)+16}">vùng ±10 cm</text>`;
+P.forEach(p=>{s+=`<circle cx="${x(p.d)}" cy="${y(p.e)}" r="${W<520?5:6.5}" fill="var(--${p.k})" fill-opacity=".85" stroke="var(--bg)" stroke-width="1.5"/>`});
+const out=F.filter(p=>p.e<-0.3);if(out.length){const o=out[0];s+=`<text x="${x(o.d)-10}" y="${y(o.e)+4}" text-anchor="end">2 lần lệch 37–38 cm, chưa rõ nguyên nhân</text>`}
+f1.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Biểu đồ sai số camera theo khoảng cách">${s}</svg>`};
+const ro1=new ResizeObserver(draw1);ro1.observe(f1);
+
+const J=[['Chạy bình thường (tối đa)',3.3,'mut'],['Cán qua mảnh nhựa (13/12)',4.5,'amb'],['Chạm chân bàn',5.1,'red'],['Chạm chân bàn',5.7,'red'],['Chạm chân bàn',6.3,'red'],['Chạm chân bàn',8.0,'red'],['Chạm chân bàn (bánh trượt)',8.8,'red'],['Chạm chân bàn',10.4,'red'],['Chạm chân bàn',10.7,'red'],['Chạm chân bàn',10.9,'red']];
+const f2=document.getElementById('f2');
+const draw2=()=>{const W=f2.clientWidth,H=f2.clientHeight,m={l:16,r:16,t:30,b:34};
+const x=v=>m.l+v/12*(W-m.l-m.r);const yc=m.t+(H-m.t-m.b)/2;
+let s='';[0,2,4,6,8,10,12].forEach(t=>{s+=`<line x1="${x(t)}" x2="${x(t)}" y1="${m.t}" y2="${H-m.b}" stroke="var(--rule)"/><text x="${x(t)}" y="${H-m.b+20}" text-anchor="middle">${t}</text>`});
+s+=`<rect x="${x(0)}" y="${yc-14}" width="${x(3.3)-x(0)}" height="28" fill="var(--pan)"/>`;
+s+=`<line x1="${x(4.5)}" x2="${x(4.5)}" y1="${m.t-8}" y2="${H-m.b}" style="stroke:var(--ink)" stroke-width="2" stroke-dasharray="4 3"/><text x="${x(4.5)+6}" y="${m.t-12}" style="fill:var(--ink);font-weight:600">ngưỡng 4.5</text>`;
+J.forEach((j,i)=>{const yy=yc+((i%3)-1)*12;s+=`<circle cx="${x(j[1])}" cy="${j[2]==='mut'?yc:yy}" r="6.5" fill="var(--${j[2]==='mut'?'mut':j[2]})" stroke="var(--bg)" stroke-width="1.5"/>`});
+s+=`<text x="${x(0)+4}" y="${yc+30}">chạy bình thường</text><text x="${x(12)}" y="${yc+30}" text-anchor="end">va chạm thật</text>`;
+f2.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Biểu đồ cú giật IMU">${s}</svg>`};
+const ro2=new ResizeObserver(draw2);ro2.observe(f2);
+}</script>
+</body>
+</html>
