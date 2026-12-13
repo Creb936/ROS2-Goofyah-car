@@ -1,0 +1,25 @@
+[workspace]
+name = "robot_nav"
+description = "Laptop side of the robot (native Windows): SLAM Toolbox + Nav2 + RViz2, talking to the Raspberry Pi over the router"
+channels = ["robostack-jazzy", "conda-forge"]
+platforms = ["win-64"]
+
+[dependencies]
+python = "3.12.*"
+ros-jazzy-ros-base = "*"
+ros-jazzy-rviz2 = "*"
+ros-jazzy-navigation2 = "*"
+ros-jazzy-nav2-bringup = "*"
+ros-jazzy-slam-toolbox = "*"
+ros-jazzy-rmw-fastrtps-cpp = "*"
+ros-jazzy-compressed-image-transport = ">=4.0.7,<5"
+
+[activation.env]
+ROS_DOMAIN_ID = "0"
+RMW_IMPLEMENTATION = "rmw_fastrtps_cpp"
+ROS_AUTOMATIC_DISCOVERY_RANGE = "SUBNET"
+
+[tasks]
+nav = "ros2 launch launch/laptop_nav.launch.py"
+time-server = "python tools/time_server.py"
+check = "python tools/check_link.py"
