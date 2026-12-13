@@ -1,0 +1,39 @@
+# Stereo distance node (runs on abc). Cameras: Pi Camera Module V2 (IMX219) at 640x480,
+# mounted parallel and level, abc = left, cam1 = right.
+# When calibration_file exists (written by stereo_calibrator) its rectification, focal length
+# and baseline are used and baseline / focal_px / cx / cy / disparity_offset / row_offset below
+# are ignored.
+stereo_range:
+  ros__parameters:
+    calibration_file: ~/.ros/stereo_calib.yaml
+    baseline: 0.51           # m between the two camera centres (51 cm, confirmed by the chessboard calibration)
+    # IMX219 640x480 mode = 1280x960 sensor crop binned 2x2: 2.24 um pixels, 3.04 mm lens
+    # focal_px and disparity_offset fitted from a person at 1.95 m (382.1 px raw disparity) and
+    # 3.75 m (232.7 px): f * baseline = 606.9 px*m (nominal f 1357 px), toe-in offset 70.9 px
+    focal_px: 1411.5
+    cx: -1.0                 # -1 = image centre until calibrated
+    cy: -1.0
+    disparity_offset: -70.9  # px added to x_left - x_right (cameras slightly toed in)
+    row_offset: 0.0          # px: y_left - y_right of the same point (height / tilt difference)
+    row_tolerance: 0.12      # max row difference / person height to accept a match
+    min_keypoints: 4
+    kpt_conf: 0.5
+    min_distance: 2.0        # m, accepted range
+    max_distance: 5.0
+    max_age: 0.5             # s, ignore right detections older than this
+    confirm_frames: 3        # consecutive left frames with a raised hand
+    smooth_frames: 7         # published distance = median of the raiser's last 7 measurements
+    smooth_reset: 1.0        # s without a match before the filter restarts
+    smooth_jump: 0.75        # m, a bigger jump means another person: restart the filter
+    not_raised_cost: 0.5     # matching penalty for right-image people not raising a hand
+    unmatched_cost: 1.0      # cost of leaving a left raiser unmatched (one-to-one assignment)
+    track_iou: 0.3           # target = first raiser, followed while its box overlaps this much
+    release_frames: 3        # frames without the target's raised hand before switching to the
+                             # nearest raiser (~0.4 s at 8 fps)
+    lock_hold: 1.0           # s of continuously raised hand that locks the target (robot goal)
+    follow_locked: false     # true: keep following the locked person with the hand down too
+    lock_publish: 1.5        # s the locked position is published when not following
+    lock_lost: 3.0           # s out of sight before a locked target is released
+    raise_gap: 0.2           # s of missed raised-hand detections that do not restart the lock_hold timer
+    min_match_distance: 1.0  # m: pairings whose disparity means a depth outside 1-10 m are wrong
+    max_match_distance: 10.0

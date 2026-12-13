@@ -1,0 +1,17 @@
+# Python / ROS 2 build output
+__pycache__/
+*.pyc
+build/
+install/
+log/
+
+# laptop (pixi) environment, logs and generated Fast DDS profiles
+laptop/.pixi/
+laptop/logs/
+laptop/config/fastdds_robot.xml
+laptop/config/fastdds_stereo.xml
+laptop/config/fastdds_camera.xml
+
+# backups and runtime data
+*.bak*
+range_correction.json

@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep the clock locked to the laptop running SLAM/Nav2 (robot router has no NTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -u /usr/local/bin/laptop_timesync.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

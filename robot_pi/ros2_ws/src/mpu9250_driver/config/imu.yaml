@@ -1,0 +1,19 @@
+mpu9250:
+  ros__parameters:
+    i2c_bus: 1
+    address: 0x68          # AD0 -> GND; use 0x69 if AD0 -> 3.3 V
+    frame_id: imu_link
+    rate: 100.0
+    gyro_range_dps: 250
+    accel_range_g: 2
+    calibration_samples: 300
+    use_mag: true
+
+imu_filter:
+  ros__parameters:
+    use_mag: false         # motors and battery distort the magnetometer indoors
+    world_frame: enu
+    publish_tf: false
+    gain: 0.1
+    zeta: 0.0
+    fixed_frame: odom
