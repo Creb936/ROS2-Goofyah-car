@@ -8,9 +8,13 @@ at start, front axle) is START_OFFSET ahead of stereo_mid and the transform is a
 
 Once the person's position has been stable for a few frames, a goal is set on the straight line from
 base_link to the person, STOP m short of the person, facing them. If that straight line is free in
-the global costmap (robot footprint swept along it), the robot follows it directly (FollowPath on
+the global costmap, the robot follows it directly (FollowPath on
 the controller); otherwise, or when the controller aborts because something blocks the line, the
-same goal goes to NavigateToPose and the planner drives around the obstacle. Both lines, camera ray
+same goal goes to NavigateToPose and the planner drives around the obstacle. "Free" means: (1) the
+turn on the spot from the current heading to the line, during which the rear (0.25 m behind
+base_link, which sits at the front axle) sweeps a 0.28 m circle, hits no lethal cell; (2) the line
+traced by the middle of the robot front never meets an inflation cost >= LINE_COST (58 of 100 is
+~0.18 m from an obstacle: half the robot width 0.13 m plus 5 cm), so the body passes too. Both lines, camera ray
 (stereo_mid -> person) and base_link -> person, are drawn in RViz on /hand_goal/markers.
 If that goal spot is blocked (the robot footprint there hits an obstacle in the global costmap,
 e.g. one marked by a collision) or Nav2 aborts it, another spot around the person is used: still
@@ -96,6 +100,8 @@ ap.add_argument('--ray-range', type=float, default=0.3,
                 help='m: ... and this close to the camera distance along the ray')
 ap.add_argument('--around-step', type=float, default=30.0,
                 help='deg between the alternative goal spots around the person')
+ap.add_argument('--line-cost', type=int, default=58,
+                help='global costmap value (0-100) the robot front line may not reach (58 ~ 0.18 m from an obstacle)')
 ap.add_argument('--no-straight', action='store_true',
                 help='always plan with NavigateToPose instead of driving the straight line when free')
 ap.add_argument('--turn-speed', type=float, default=0.5, help='rad/s, max turning speed')
@@ -314,7 +320,8 @@ class HandGoal(Node):
         self.person = self.face = self.camera_person = (px, py)
         self.goal = (gx, gy, gyaw)
         self.bump_count = 0
-        blocked = None if args.no_straight else self.line_blocked((rx, ry), (gx, gy), gyaw, (px, py))
+        blocked = None if args.no_straight else self.line_blocked(
+            (rx, ry, pose[2] if pose else gyaw), (gx, gy), gyaw, (px, py))
         if blocked is None and not args.no_straight and self.fp.wait_for_server(timeout_sec=2.0):
             print('straight line to the person is free: following it', flush=True)
             self.send_straight((rx, ry))
@@ -526,30 +533,52 @@ class HandGoal(Node):
         return True
 
     def line_blocked(self, start, goal, a, person):
-        """Sweep the footprint from start to goal over the global costmap: None if free, the first
-        blocked point (x, y) otherwise, False if there is no costmap to check."""
+        """Is the straight drive from start (x, y, current yaw) to goal (x, y), heading a, free in the
+        global costmap? None if free, the first blocked point (x, y) otherwise, False if there is no
+        costmap to check. Cells within 0.45 m of the person (the person themselves) are ignored."""
         m = self.costmap
         if m is None:
             return False
         res, w, h = m.info.resolution, m.info.width, m.info.height
         ox, oy = m.info.origin.position.x, m.info.origin.position.y
         grid = np.asarray(m.data, dtype=np.int16).reshape(h, w)
-        fx, fy = np.meshgrid(np.arange(-0.25, 0.046, 0.03), np.arange(-0.13, 0.131, 0.03))
-        fx, fy = fx.ravel(), fy.ravel()                # footprint (base_link) sampled every 3 cm
-        n = max(2, int(math.dist(start, goal) / 0.05) + 1)
-        for i in range(n):
-            f = i / (n - 1)
-            bx, by = start[0] + f * (goal[0] - start[0]), start[1] + f * (goal[1] - start[1])
-            px = bx + fx * math.cos(a) - fy * math.sin(a)
-            py = by + fx * math.sin(a) + fy * math.cos(a)
-            keep = np.hypot(px - person[0], py - person[1]) > 0.45   # the person is not an obstacle
+
+        def cells(px, py):
+            keep = np.hypot(px - person[0], py - person[1]) > 0.45
             cx = ((px[keep] - ox) / res).astype(int)
             cy = ((py[keep] - oy) / res).astype(int)
             inside = (cx >= 0) & (cx < w) & (cy >= 0) & (cy < h)
-            hit = grid[cy[inside], cx[inside]] >= 99    # lethal / inscribed (unknown -1 = free)
+            return px[keep][inside], py[keep][inside], grid[cy[inside], cx[inside]]
+
+        # (1) turn on the spot: footprint at every 5 deg between the current heading and a
+        fx, fy = np.meshgrid(np.arange(-0.25, 0.046, 0.03), np.arange(-0.13, 0.131, 0.03))
+        fx, fy = fx.ravel(), fy.ravel()
+        x0, y0, a0 = start
+        turn = math.atan2(math.sin(a - a0), math.cos(a - a0))
+        now_x = x0 + fx * math.cos(a0) - fy * math.sin(a0)     # where the robot already is
+        now_y = y0 + fx * math.sin(a0) + fy * math.cos(a0)
+        for k in range(1, int(abs(turn) / math.radians(5)) + 2):
+            b = a0 + math.copysign(min(abs(turn), k * math.radians(5)), turn)
+            px = x0 + fx * math.cos(b) - fy * math.sin(b)
+            py = y0 + fx * math.sin(b) + fy * math.cos(b)
+            new = np.hypot(px[:, None] - now_x[None, :], py[:, None] - now_y[None, :]).min(axis=1) > 0.03
+            qx, qy, c = cells(px[new], py[new])
+            hit = c >= 99                                # lethal / inscribed
             if hit.any():
                 j = int(np.argmax(hit))
-                return float(px[keep][inside][j]), float(py[keep][inside][j])
+                return float(qx[j]), float(qy[j])
+        # (2) the line traced by the middle of the robot front, every 2.5 cm
+        sx, sy = x0 + args.front * math.cos(a), y0 + args.front * math.sin(a)
+        ex, ey = goal[0] + args.front * math.cos(a), goal[1] + args.front * math.sin(a)
+        n = max(2, int(math.dist((sx, sy), (ex, ey)) / 0.025) + 1)
+        f = np.linspace(0.0, 1.0, n)
+        px, py = sx + f * (ex - sx), sy + f * (ey - sy)
+        far = np.hypot(px - sx, py - sy) > 0.10          # the robot already stands at the start
+        qx, qy, c = cells(px[far], py[far])
+        hit = c >= args.line_cost                        # unknown (-1) counts as free
+        if hit.any():
+            j = int(np.argmax(hit))
+            return float(qx[j]), float(qy[j])
         return None
 
     def marker(self, i, kind, pts, rgb, scale):

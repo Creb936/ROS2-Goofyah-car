@@ -34,13 +34,16 @@ cam1 (cam phải) ┘ /right/persons                                        │
 3. **Goal** (`laptop/tools/hand_goal.py`):
    - Lúc bật SLAM, đuôi xe đặt ở giữa baseline camera, nên `map` = `stereo_mid` dịch về trước 0.25 m.
    - Goal nằm trên đường thẳng từ base_link tới người, cách người 0.25 m.
-   - Nếu đường thẳng trống trên global costmap thì xe đi thẳng; nếu bị chặn thì Nav2 lập đường vòng và vẫn giữ goal.
+   - Nếu đường thẳng trống trên global costmap thì xe đi thẳng; nếu bị chặn thì Nav2 lập đường vòng và vẫn giữ goal. "Trống" nghĩa là:
+     - khi xe xoay tại chỗ về phía người, phần đuôi (quét vòng bán kính khoảng 0.28 m quanh trục bánh trước) không chạm ô vật cản;
+     - đường thẳng của trung điểm mũi xe không đi vào vùng costmap ≥ 58, tức cách vật cản khoảng 0.18 m (nửa bề rộng xe + 5 cm).
    - Nếu chỗ đứng ở goal bị vật cản chặn, hoặc Nav2 hủy goal, hệ thống chọn vị trí khác quanh người: vẫn cách người 0.25 m, xoay mỗi 30°, chọn chỗ trống gần xe nhất.
 4. **Phát hiện va chạm** khi đang chạy. LiDAR đặt cao khoảng 10 cm nên không thấy vật thấp hơn, vì vậy có hai cách bổ sung:
    - **Encoder:** tốc độ bánh đo được < 50% tốc độ lệnh trong 0.3 s, dữ liệu từ `/wheel_rpm`.
    - **IMU:** cú giật gia tốc (trục x và z, so với mức nền) > 4.5 m/s², dữ liệu từ `/imu/data_raw`. Cách này bắt được cả khi bánh trượt trên vật trơn.
    - Khi phát hiện va chạm: dừng xe, đánh dấu vật cản trên topic `/bump_obstacles`, lùi 0.25 m, rồi lập đường mới tới cùng goal. Mỗi goal tối đa 3 lần.
    - Lớp `bump_layer` (ObstacleLayer) trong cả hai costmap đọc vật cản này. LiDAR không xóa được lớp này.
+   - Global costmap **không dùng map SLAM** (`static_layer`), vì SLAM ghi người đứng yên thành tường. Thay vào đó là `lidar_layer`: đánh dấu những gì LiDAR thấy trong 8 m, và xóa lại khi tia quét xuyên qua chỗ đó (người đã đi chỗ khác). Map SLAM chỉ dùng để định vị.
 5. **Sau khi dừng** (mũi xe cách người 0.3 m):
    - LiDAR tìm người dọc theo tia camera (từ giữa baseline tới người): lệch ngang tối đa 0.2 m, lệch khoảng cách tối đa 0.3 m, và phải nằm phía trước mũi xe.
    - Xe xoay vào người, rồi tiến hoặc lùi tới khi cách đúng 0.3 m.
