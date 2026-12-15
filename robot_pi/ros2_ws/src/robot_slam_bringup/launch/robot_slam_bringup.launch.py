@@ -57,6 +57,7 @@ def generate_launch_description():
                 'scan_topic': '/scan',
                 'resolution': 0.05,
                 'max_laser_range': 12.0,
+                'minimum_travel_heading': 0.2,  # rad (default 0.5): correct heading during turns
                 'use_lifecycle_manager': False,
             },
         ],
@@ -146,7 +147,7 @@ def generate_launch_description():
             output='screen',
             parameters=[{
                 'wheel_diameter': 0.068,
-                'wheel_separation': 0.226,
+                'wheel_separation': 0.2297,  # measured with the IMU (was 0.226)
                 'encoder_cpr': 1982.0,
                 'odom_frame': 'odom',
                 'base_frame': 'base_link',

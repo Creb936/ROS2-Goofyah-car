@@ -6,12 +6,14 @@ Xe tự hành vi sai (diff-drive) chạy ROS 2 Jazzy: tự lập bản đồ b�
 
 | Máy | Vai trò | Thư mục |
 |---|---|---|
-| **pix**: Raspberry Pi 5 trên xe | RPLIDAR, ESP32 (encoder và động cơ), MPU9250, EKF, SLAM Toolbox, Nav2 | [`robot_pi/`](robot_pi) |
+| **pix**: Raspberry Pi 5 trên xe | Chỉ phần cứng: RPLIDAR, ESP32 (encoder và động cơ), MPU9250, EKF | [`robot_pi/`](robot_pi) |
 | **abc**: Raspberry Pi 5, camera trái | Camera IMX219, YOLO pose (NCNN), đo khoảng cách stereo, calibration | [`camera_pi/`](camera_pi) |
 | **cam1**: Raspberry Pi 5, camera phải | Camera IMX219, YOLO pose (NCNN) | [`camera_pi/`](camera_pi) |
-| **Laptop Windows** | RViz2, xem camera, `hand_goal.py` (người giơ tay → goal Nav2), cấp đồng hồ cho các Pi | [`laptop/`](laptop) |
+| **Laptop Windows** | SLAM Toolbox, Nav2, RViz2, xem camera, `hand_goal.py` (người giơ tay → goal Nav2), cấp đồng hồ cho các Pi | [`laptop/`](laptop) |
 
 Tất cả các máy dùng Ubuntu 24.04 + ROS 2 Jazzy, riêng laptop chạy ROS 2 native trên Windows qua pixi/RoboStack. Các máy nằm chung router 192.168.0.x và dùng Fast DDS multicast.
+
+Từ 14/12/2026, SLAM và Nav2 chạy trên laptop thay vì trên pix, vì pix quá tải (load 5.3 trên 4 nhân) khiến Nav2 liên tục hủy goal. Chế độ cũ (`~/start_robot_full.sh` trên pix) vẫn dùng được.
 
 ### Luồng xử lý: người giơ tay → xe chạy tới
 
@@ -76,7 +78,8 @@ laptop/                      # Windows, pixi (C:\Users\Admin\robot_nav)
   view_robot.ps1             # RViz (map, LiDAR, costmap, plan, hand goal)
   view_cameras.ps1           # cửa sổ OpenCV xem 2 camera
   view_calib.ps1             # RViz preview khi calibration
-  start_nav*.ps1             # chế độ cũ: SLAM/Nav2 chạy trên laptop
+  start_nav.ps1              # SLAM + Nav2 + RViz + time server trên laptop (chế độ mặc định)
+  clear_bumps.bat/.ps1       # xóa vật cản đánh dấu qua va chạm
   config/  launch/  tools/  maps/
 ```
 
@@ -110,14 +113,15 @@ Cài [pixi](https://pixi.sh), rồi chạy trong thư mục `laptop/`: `pixi ins
 
 ## Chạy
 
-1. **Đặt xe:** đuôi xe ở giữa baseline hai camera, thẳng hướng camera. Gốc map được lấy theo vị trí này.
+1. **Đặt xe:** đuôi xe ở giữa baseline hai camera, thẳng hướng camera, rồi bật phiên ngay. Gốc map được lấy theo vị trí này; hướng xe trôi khoảng 0.3°/phút khi đứng yên.
 2. **Camera:** trên abc chạy `~/restart_left.sh`, trên cam1 chạy `~/restart_right.sh publish_annotated:=true`.
-3. **Xe:** trên pix chạy `~/start_robot_full.sh use_imu:=true`. Lệnh này bật SLAM + Nav2 trên Pi.
+3. **Xe:** trên pix chạy `~/start_robot_hw.sh` (chỉ phần cứng).
 4. **Laptop:**
-   - `view_robot.bat`: RViz;
+   - `start_nav.ps1`: SLAM + Nav2 + RViz + time server;
    - `view_cameras.bat`: xem camera;
    - `follow_hand.bat`: chạy hand_goal. Có thể thêm `--no-correction`, `--dry-run`, `--stop 0.25`…
-5. **Dừng:** trên pix chạy `~/stop_robot.sh`, rồi xóa `laptop/config/range_correction.json`, vì các mẫu bù sai số chỉ đúng trong một phiên.
+   - `clear_bumps.bat`: xóa vật cản đánh dấu nhầm qua va chạm.
+5. **Dừng:** trên laptop chạy `stop_nav.ps1`, trên pix chạy `~/stop_robot.sh`, rồi xóa `laptop/config/range_correction.json`, vì các mẫu bù sai số chỉ đúng trong một phiên.
 
 ### Calibration stereo
 
@@ -140,4 +144,6 @@ Dùng bảng caro ô 4.2 cm, 8×5 góc trong, và chụp 20 cặp ảnh. Bảng 
 
 ## Báo cáo thử nghiệm
 
-Kết quả các lần thử (11–13/12/2026), các vấn đề gặp phải và cách giải quyết: [`docs/test_report.html`](docs/test_report.html). Tải file về rồi mở bằng trình duyệt.
+Kết quả các lần thử (11–15/12/2026), các vấn đề gặp phải và cách giải quyết: [`docs/test_report.html`](docs/test_report.html) (tải về rồi mở bằng trình duyệt).
+
+Mô tả chi tiết các hệ thống, thuật toán và lịch sử thay đổi kèm lý do: [`docs/technical_report.md`](docs/technical_report.md).

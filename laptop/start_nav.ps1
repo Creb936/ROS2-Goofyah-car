@@ -10,12 +10,11 @@ $pixi = "$env:USERPROFILE\.pixi\bin\pixi.exe"
 # 0) Only one session at a time: two SLAM instances fight over /map and map->odom
 & "$PSScriptRoot\stop_nav.ps1"
 
-# 1) Interface on the robot router (Ethernet or Wi-Fi "Xế siêu vip pro")
-$robotNets = 'TP-Link_AF0A', 'Xế siêu vip pro'
+# 1) Interface on the robot router (Ethernet or Wi-Fi). AETA_212 is the robot router since 2026-12-11
+$robotNets = 'TP-Link_AF0A', 'Xế siêu vip pro', 'AETA_212'
 $ip = (Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $robotNets -contains $_.Name } |
        ForEach-Object { Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $_.InterfaceIndex -ErrorAction SilentlyContinue } |
        Where-Object { $_.IPAddress -like '192.168.0.*' } | Select-Object -First 1).IPAddress
-# AETA_212 (another Wi-Fi) also uses 192.168.0.x: only the robot router's interface is valid
 # Fallback: Ethernet cable straight to the Pi with Internet Connection Sharing (192.168.137.x)
 if (-not $ip) {
     $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |

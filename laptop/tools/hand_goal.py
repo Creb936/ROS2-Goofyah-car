@@ -10,7 +10,9 @@ Once the person's position has been stable for a few frames, a goal is set on th
 base_link to the person, STOP m short of the person, facing them. If that straight line is free in
 the global costmap, the robot follows it directly (FollowPath on
 the controller); otherwise, or when the controller aborts because something blocks the line, the
-same goal goes to NavigateToPose and the planner drives around the obstacle. "Free" means: (1) the
+same goal goes to NavigateToPose and the planner drives around the obstacle. A goal Nav2 aborts is
+re-sent to the same spot ABORT_RETRIES times, ABORT_RETRY_DELAY s apart (aborts are mostly passing
+faults such as a stale map -> odom TF), before another side of the person is tried. "Free" means: (1) the
 turn on the spot from the current heading to the line, during which the rear (0.25 m behind
 base_link, which sits at the front axle) sweeps a 0.28 m circle, hits no lethal cell; (2) the line
 traced by the middle of the robot front never meets an inflation cost >= LINE_COST (58 of 100 is
@@ -39,7 +41,9 @@ Range correction: once the robot faces the person APPROACH m away, the person's 
 the robot front (SLAM pose map -> odom -> base_link) plus the LiDAR gap ahead. Its forward distance
 from stereo_mid is compared with the raw stereo distance of that goal and stored in CORRECTION_FILE.
 Stereo errors come mostly from a disparity offset, i.e. a constant error in 1/Z, so later points are
-corrected with Z = 1 / (1/Z_stereo - c), c = median of (1/Z_stereo - 1/Z_true) over the last samples.
+corrected with Z = 1 / (1/Z_stereo - c), c = median of (1/Z_stereo - 1/Z_true) over the last samples,
+once there are at least CORRECTION_MIN_SAMPLES of them (an error measured at 2 m is magnified about
+six times when extrapolated to 5 m, so one sample alone is not trusted).
 A sample is only taken when the nearest LiDAR point ahead (the one the robot stopped at) belongs to
 the LiDAR person cluster, within SAMPLE_MATCH m (else the gap was measured on something else, e.g.
 a table next to the person), and when the robot looked at the person from the camera side (heading within
@@ -59,6 +63,9 @@ also a collision (measured: impact on a table leg 8.8, normal driving at most 3.
 cancelled, an obstacle is marked across the robot front on /bump_obstacles (PointCloud2 in map,
 read by the bump_layer of both Nav2 costmaps, never cleared by the LiDAR), the robot backs up
 BACKUP m and the same goal is planned again around it (at most MAX_BUMPS times per goal).
+The marked obstacles stay until cleared by hand: the service /hand_goal/clear_bumps (std_srvs/Trigger,
+clear_bumps.bat on the laptop) forgets them and empties both Nav2 costmaps (the LiDAR refills its
+layer within a second or two).
 
   pixi run python tools\\hand_goal.py [--stop 0.25] [--dry-run]
 """
@@ -74,6 +81,8 @@ from geometry_msgs.msg import PointStamped, PoseStamped, Twist
 from sensor_msgs.msg import Imu, LaserScan, PointCloud2, PointField
 from std_msgs.msg import Float32MultiArray
 from nav2_msgs.action import FollowPath, NavigateToPose
+from nav2_msgs.srv import ClearEntireCostmap
+from std_srvs.srv import Trigger
 from nav_msgs.msg import OccupancyGrid, Path
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from visualization_msgs.msg import Marker, MarkerArray
@@ -98,6 +107,9 @@ ap.add_argument('--ray-width', type=float, default=0.2,
                 help='m: LiDAR person points must be this close to the camera ray stereo_mid -> person')
 ap.add_argument('--ray-range', type=float, default=0.3,
                 help='m: ... and this close to the camera distance along the ray')
+ap.add_argument('--abort-retries', type=int, default=3,
+                help='times a goal Nav2 aborted is re-sent to the same spot before trying another side')
+ap.add_argument('--abort-retry-delay', type=float, default=1.0, help='s to wait before re-sending it')
 ap.add_argument('--around-step', type=float, default=30.0,
                 help='deg between the alternative goal spots around the person')
 ap.add_argument('--line-cost', type=int, default=58,
@@ -114,9 +126,11 @@ ap.add_argument('--correction-file',
                                      'range_correction.json'),
                 help='samples (stereo vs true distance) and the fitted range correction')
 ap.add_argument('--correction-samples', type=int, default=10, help='number of last samples used')
+ap.add_argument('--correction-min-samples', type=int, default=3,
+                help='apply the correction only once this many samples exist (one near sample is magnified at 5 m)')
 ap.add_argument('--correction-max-error', type=float, default=0.8,
                 help='m: ignore a sample if the true distance differs more from the stereo one')
-ap.add_argument('--sample-match', type=float, default=0.10,
+ap.add_argument('--sample-match', type=float, default=0.20,
                 help='m: the nearest point ahead must be this close to the LiDAR person cluster')
 ap.add_argument('--sample-max-angle', type=float, default=45.0,
                 help='deg: only record a sample when the robot faces the person within this of the camera '
@@ -162,6 +176,8 @@ class HandGoal(Node):
         self.face_source = None
         self.goal = None                                # (x, y, yaw) in map of the running goal
         self.tried = []                                 # goal spots used for the current person
+        self.retries = 0                                # re-sends of the current spot after an abort
+        self.retry_timer = None
         self.mode = None                                # 'straight' (FollowPath) or 'plan' (NavigateToPose)
         self.costmap = None
         self.wheel = deque()                            # (time, measured fwd rpm, target fwd rpm)
@@ -176,6 +192,9 @@ class HandGoal(Node):
         self.imu_base = None                            # slowly tracked (ax, az) at rest / cruising
         self.create_subscription(Imu, '/imu/data_raw', self.on_imu, qos_profile_sensor_data)
         self.create_timer(1.0, self.publish_bumps)
+        self.create_service(Trigger, '/hand_goal/clear_bumps', self.on_clear_bumps)
+        self.clear_costmaps = [self.create_client(ClearEntireCostmap, f'/{c}_costmap/clear_entirely_{c}_costmap')
+                               for c in ('global', 'local')]
         self.create_timer(0.1, self.backup_step)
         self.cmd = self.create_publisher(Twist, '/cmd_vel_smoothed', 10)
         self.markers = self.create_publisher(MarkerArray, '/hand_goal/markers', 10)
@@ -204,7 +223,7 @@ class HandGoal(Node):
     def correction(self):
         """c in 1/m: 1/Z_true = 1/Z_stereo - c (0 = no correction)."""
         recent = self.samples[-args.correction_samples:]
-        if args.no_correction or not recent:
+        if args.no_correction or len(recent) < args.correction_min_samples:
             return 0.0
         return statistics.median(1 / s['stereo'] - 1 / s['true'] for s in recent)
 
@@ -214,7 +233,9 @@ class HandGoal(Node):
 
     def print_correction(self):
         c = self.correction()
-        print(f'range correction: {len(self.samples)} samples, c {c:+.4f} 1/m '
+        wait = (f', not applied before {args.correction_min_samples} samples'
+                if len(self.samples) < args.correction_min_samples and not args.no_correction else '')
+        print(f'range correction: {len(self.samples)} samples{wait}, c {c:+.4f} 1/m '
               f'(stereo 3.00 m -> {self.corrected(3.0):.2f} m, 5.00 m -> {self.corrected(5.0):.2f} m)'
               f'{", NOT applied" if args.no_correction else ""}', flush=True)
 
@@ -302,6 +323,7 @@ class HandGoal(Node):
         ux, uy = dx / d, dy / d
         gx, gy, gyaw = px - ux * reach, py - uy * reach, math.atan2(uy, ux)
         self.tried = []                                # goal spots used for this person
+        self.retries = 0
         if self.pose_blocked(gx, gy, gyaw, (px, py)):
             alt = self.free_spot((px, py), (rx, ry))
             if alt is None:
@@ -457,8 +479,33 @@ class HandGoal(Node):
             print(f'backed up {args.backup:.2f} m: planning the same goal around the obstacle', flush=True)
         self.send_plan()
 
-    def publish_bumps(self):
-        if not self.bumps:
+    def on_clear_bumps(self, request, response):
+        """Forget the obstacles marked by collisions and empty both costmaps."""
+        n = len(self.bumps)
+        self.bumps = []
+        mk = Marker()
+        mk.header.frame_id = 'map'
+        mk.ns, mk.id, mk.action = 'hand_goal', 10, Marker.DELETE
+        ms = MarkerArray()
+        ms.markers.append(mk)
+        self.markers.publish(ms)
+        # bump_layer keeps re-marking the last cloud it received: replace it with an empty one first,
+        # then empty the costmaps once that has arrived
+        self.publish_bumps(force=True)
+        ready = [c for c in self.clear_costmaps if c.service_is_ready()]
+
+        def clear_now():
+            self.clear_timer.cancel()
+            for client in ready:
+                client.call_async(ClearEntireCostmap.Request())
+        self.clear_timer = self.create_timer(0.5, clear_now)
+        response.success = True
+        response.message = f'cleared {n} bump points, {len(ready)}/2 costmaps emptied'
+        print(f'bump obstacles cleared by hand: {response.message}', flush=True)
+        return response
+
+    def publish_bumps(self, force=False):
+        if not self.bumps and not force:
             return
         pc = PointCloud2()
         pc.header.frame_id = 'map'
@@ -525,6 +572,7 @@ class HandGoal(Node):
         if alt is None:
             print(f'{why}: no other free spot around the person, giving up', flush=True)
             return False
+        self.retries = 0
         self.goal = alt
         self.tried.append(alt[:2])
         print(f'{why}: approaching from another side, goal ({alt[0]:.2f}, {alt[1]:.2f}) '
@@ -767,6 +815,13 @@ class HandGoal(Node):
             self.person = None
             self.goal_handle.cancel_goal_async()
 
+    def retry_plan(self):
+        self.retry_timer.cancel()
+        self.destroy_timer(self.retry_timer)
+        self.retry_timer = None
+        if self.active and self.goal is not None:
+            self.send_plan()
+
     def on_result(self, gh, future):
         if gh is not self.goal_handle:
             return                                     # preempted by a newer goal
@@ -781,9 +836,19 @@ class HandGoal(Node):
             print(f'straight line {STATUS.get(st, st)} (blocked?): same goal, planning around', flush=True)
             return self.send_plan()
         print(f'goal {STATUS.get(st, st)}', flush=True)
-        if st == GoalStatus.STATUS_ABORTED and self.goal is not None and self.next_spot('Nav2 aborted the goal'):
-            self.active = True
-            return self.send_plan()
+        if st == GoalStatus.STATUS_ABORTED and self.goal is not None:
+            # Most aborts are passing faults (stale map -> odom TF, a busy planner), not a blocked spot:
+            # re-send the same goal a few times before giving this side up
+            if self.retries < args.abort_retries:
+                self.retries += 1
+                print(f'Nav2 aborted the goal: retrying the same spot in {args.abort_retry_delay:.0f} s '
+                      f'({self.retries}/{args.abort_retries})', flush=True)
+                self.active = True
+                self.retry_timer = self.create_timer(args.abort_retry_delay, self.retry_plan)
+                return
+            if self.next_spot('Nav2 aborted the goal again'):
+                self.active = True
+                return self.send_plan()
         if st != GoalStatus.STATUS_SUCCEEDED:
             self.last_target = None                    # allow a retry for the same person
         else:
